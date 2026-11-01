@@ -196,12 +196,15 @@ log "生成 .config ($DEFCONFIG)"
 make O="$OUT" ARCH=arm64 SUBARCH=arm64 "$DEFCONFIG"
 
 MAKE_BASE="make O=$OUT ARCH=arm64 SUBARCH=arm64 -j$JOBS"
+# 4.9 arm64 开启 CONFIG_COMPAT 时, 必须提供 32 位 ARM 交叉编译器, 否则报
+# "CROSS_COMPILE_ARM32 not defined or empty" 直接 Stop。
+CROSS_ARM32="CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
 if [ "${USE_GCC:-0}" = "1" ] || [ "$HAVE_CLANG" = "0" ]; then
-  log "使用 gcc 编译 (CROSS_COMPILE=aarch64-linux-gnu-)"
-  $MAKE_BASE CROSS_COMPILE=aarch64-linux-gnu-
+  log "使用 gcc 编译 (CROSS_COMPILE=aarch64-linux-gnu-, CROSS_COMPILE_ARM32=arm-linux-gnueabi-)"
+  $MAKE_BASE CROSS_COMPILE=aarch64-linux-gnu- $CROSS_ARM32
 else
   log "使用 clang + gcc binutils 编译"
-  $MAKE_BASE CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
+  $MAKE_BASE CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- $CROSS_ARM32
 fi
 
 KIMAGE="$OUT/arch/arm64/boot/Image.gz-dtb"
