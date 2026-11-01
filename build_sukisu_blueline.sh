@@ -195,6 +195,10 @@ fi
 log "生成 .config ($DEFCONFIG)"
 make O="$OUT" ARCH=arm64 SUBARCH=arm64 "$DEFCONFIG"
 
+# 4.9 的 prepare-compiler-check 在 gcc-11 下会误报 "-fstack-protector-strong 不支持",
+# 直接关闭 CC_STACKPROTECTOR_STRONG(保留常规 -fstack-protector 加固)以跳过该检查。
+sed -i 's/^CONFIG_CC_STACKPROTECTOR_STRONG=y$/# CONFIG_CC_STACKPROTECTOR_STRONG is not set/' "$OUT/.config"
+
 MAKE_BASE="make O=$OUT ARCH=arm64 SUBARCH=arm64 -j$JOBS"
 # 4.9 arm64 开启 CONFIG_COMPAT 时, 必须提供 32 位 ARM 交叉编译器, 否则报
 # "CROSS_COMPILE_ARM32 not defined or empty" 直接 Stop。
