@@ -114,6 +114,37 @@ else:
     print("  [跳过] static_call.h: 已处理或不存在")
 PYEOF
 
+# 4.9 额外兼容补丁:
+#  - preinit.h: 命令行已有 -DKSU_NO_PREINIT(=1), 头文件又 #define(空) 导致宏重定义 -Werror, 加 #ifndef 守卫
+#  - cpu_spoof.c: arm64 分支 include 了 5.x 才有的 <vdso/datapage.h>/<vdso/clocksource.h>, 且访问
+#    struct clocksource->vdso_clock_mode(4.9 无该字段)。CPU 伪装属 stealth 扩展, 4.9 上直接按版本守卫禁用。
+python3 - <<'PYEOF'
+import io
+
+def patch(path, old, new, label):
+    with io.open(path, 'r', encoding='utf-8') as f:
+        s = f.read()
+    if old in s:
+        s = s.replace(old, new)
+        with io.open(path, 'w', encoding='utf-8') as f:
+            f.write(s)
+        print("  [ok] " + label)
+    else:
+        print("  [跳过] " + label + ": 未找到目标(可能已处理)")
+
+patch(
+    "drivers/kernelsu/preinit/common/preinit.h",
+    "#if !defined(CONFIG_ARM64) || !defined(KSU_CAN_USE_JUMP_LABEL)\n#define KSU_NO_PREINIT\n#endif",
+    "#if !defined(CONFIG_ARM64) || !defined(KSU_CAN_USE_JUMP_LABEL)\n#ifndef KSU_NO_PREINIT\n#define KSU_NO_PREINIT\n#endif\n#endif",
+    "preinit.h 的 KSU_NO_PREINIT 加 #ifndef 守卫")
+
+patch(
+    "drivers/kernelsu/extension/cpu_spoof.c",
+    "#if defined(CONFIG_ARM64) || defined(__aarch64__)",
+    "#if (defined(CONFIG_ARM64) || defined(__aarch64__)) && LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)",
+    "cpu_spoof.c arm64 分支按 >=5.0 守卫(4.9 禁用 vdso spoof)")
+PYEOF
+
 # --------------------------- 4. 手动 hook (4.9 非 GKI) ----------------------
 log "应用 SukiSU-Ultra 手动 hook (execve / faccessat / newfstatat / reboot / policy_rwlock)"
 python3 - <<'PYEOF'
