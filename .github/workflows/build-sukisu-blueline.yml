@@ -24,11 +24,15 @@ jobs:
           USE_GCC: "0"
         run: |
           set +e
-          bash build_sukisu_blueline.sh > /tmp/build.log 2>&1
-          rc=$?
+          bash build_sukisu_blueline.sh 2>&1 | tee /tmp/build.log
+          rc=${PIPESTATUS[0]}
           echo "===== BUILD EXIT CODE: $rc ====="
-          echo "===== LAST 160 LINES OF BUILD LOG ====="
-          tail -n 160 /tmp/build.log
+          if [ "$rc" -ne 0 ]; then
+            echo "===== ERROR LINES ====="
+            grep -n -E "error:|\*\*\*|Error [12]|fatal error|undefined reference|No such file|not found|Failed" /tmp/build.log | tail -n 50 || true
+            echo "===== LAST 60 LINES ====="
+            tail -n 60 /tmp/build.log
+          fi
           exit $rc
 
       - name: Verify kernel image
