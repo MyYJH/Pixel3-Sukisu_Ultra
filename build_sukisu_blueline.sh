@@ -40,7 +40,7 @@ fail() { printf '\033[1;31m[错误] %s\033[0m\n' "$*" >&2; exit 1; }
 
 # --------------------------- 1. 依赖检查 ------------------------------------
 log "检查构建依赖"
-for c in git make bc flex bison python3 curl gcc-aarch64-linux-gnu; do
+for c in git make bc flex bison python3 curl aarch64-linux-gnu-gcc; do
   command -v "$c" >/dev/null 2>&1 || fail "缺少命令: $c (请先 apt install)"
 done
 command -v clang >/dev/null 2>&1 && HAVE_CLANG=1 || HAVE_CLANG=0
