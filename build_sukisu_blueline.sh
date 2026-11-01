@@ -41,7 +41,7 @@ fail() { printf '\033[1;31m[错误] %s\033[0m\n' "$*" >&2; exit 1; }
 # --------------------------- 1. 依赖检查 ------------------------------------
 log "检查构建依赖"
 for c in git make bc flex bison python3 curl aarch64-linux-gnu-gcc; do
-  command -v "$c" >/dev/null 2>&1 || fail "缺少命令: $c (请先 apt install)"
+  command -v "$c" >/dev/null 2>&1 || fail "缺少命令: $c (请先 apt install gcc-aarch64-linux-gnu)"
 done
 command -v clang >/dev/null 2>&1 && HAVE_CLANG=1 || HAVE_CLANG=0
 
@@ -78,10 +78,20 @@ cd "$KERNEL_DIR"
 [ -f "arch/arm64/configs/$DEFCONFIG" ] || fail "找不到 defconfig: arch/arm64/configs/$DEFCONFIG"
 
 # --------------------------- 3. 集成 SukiSU-Ultra ---------------------------
+# 不用官方 setup.sh: 它会对浅克隆做 git checkout <分支> 而失败, 相对软链也易坏。
+# 这里显式克隆 builtin 分支 + 绝对路径软链 + 接线, 确定性更强。
+SUKISU_REPO="https://github.com/SukiSU-Ultra/SukiSU-Ultra.git"
+SUKISU_DIR="$KERNEL_DIR/KernelSU"
 if [ ! -d "drivers/kernelsu" ]; then
-  log "集成 SukiSU-Ultra ($SUKISU_BRANCH 分支)"
-  curl -LSs "$SUKISU_SETUP_URL" | bash -s "$SUKISU_BRANCH" \
-    || fail "SukiSU-Ultra setup.sh 执行失败"
+  log "克隆 SukiSU-Ultra ($SUKISU_BRANCH 分支) 到 KernelSU/"
+  rm -rf "$SUKISU_DIR"
+  git clone --depth 1 --branch "$SUKISU_BRANCH" "$SUKISU_REPO" "$SUKISU_DIR" \
+    || fail "SukiSU-Ultra 克隆失败 (分支 $SUKISU_BRANCH 不存在?)"
+  # builtin 分支内核模块在 kernel/ 下, 兼容模块在根目录的情况
+  if [ -d "$SUKISU_DIR/kernel" ]; then SUKISU_MOD="$SUKISU_DIR/kernel"; else SUKISU_MOD="$SUKISU_DIR"; fi
+  ln -sfn "$SUKISU_MOD" "$KERNEL_DIR/drivers/kernelsu"
+  grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+  grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig || echo 'source "drivers/kernelsu/Kconfig"' >> drivers/Kconfig
 fi
 [ -d "drivers/kernelsu" ] || fail "drivers/kernelsu 不存在, 集成失败"
 
@@ -170,10 +180,12 @@ print("  [完成] 所有手动 hook 已应用")
 PYEOF
 
 # --------------------------- 5. 写入内核配置 --------------------------------
-log "写入 Kconfig 配置 (CONFIG_KSU=y, KPM, KALLSYMS)"
+log "写入 Kconfig 配置 (CONFIG_KSU=y, KPM, 关闭 SUSFS)"
 CFG_APPEND="arch/arm64/configs/$DEFCONFIG"
-for opt in "CONFIG_KSU=y" "CONFIG_KALLSYMS=y" "CONFIG_KALLSYMS_ALL=y"; do
-  grep -qx "$opt" "$CFG_APPEND" || echo "$opt" >> "$CFG_APPEND"
+# 关键: SUSFS 默认 y 且需要额外的 susfs 内核补丁, arm64 4.9 有 THREAD_INFO_IN_TASK,
+# 不关掉会因缺 susfs 源码而编译失败, 还会改掉 hook 签名。必须显式关闭。
+for opt in "CONFIG_KSU=y" "CONFIG_KALLSYMS=y" "CONFIG_KALLSYMS_ALL=y" "# CONFIG_KSU_SUSFS is not set"; do
+  grep -qxF "$opt" "$CFG_APPEND" || echo "$opt" >> "$CFG_APPEND"
 done
 if [ "$ENABLE_KPM" = "1" ]; then
   grep -qx "CONFIG_KPM=y" "$CFG_APPEND" || echo "CONFIG_KPM=y" >> "$CFG_APPEND"
