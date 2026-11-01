@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  Pixel 3 (blueline) 4.9 内核 + SukiSU-Ultra (builtin) 编译脚本
+#  目标 ROM: crDroidAndroid-15.0 (v11.x) for blueline
+#  运行环境: Ubuntu 20.04 / 22.04 (WSL2 或实体机), 需要能访问 github.com
+#
+#  用法:
+#     1) 先安装依赖:  sudo apt update && sudo apt install -y git make bc flex \
+#                       bison libssl-dev gcc-aarch64-linux-gnu clang lld \
+#                       python3 cpio lz4 zip curl libncurses-dev
+#     2) 运行:        bash build_sukisu_blueline.sh
+#     3) 产物:        kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb
+#
+#  可选环境变量:
+#     KERNEL_REPO     内核源码 git 地址 (见下方默认值/备选)
+#     KERNEL_BRANCH   内核分支
+#     USE_GCC=1       强制用纯 gcc 编译 (clang 太新导致 4.9 报错时用)
+#     ENABLE_KPM=0    关闭 KPM (默认开启)
+#     JOBS            并行编译线程数 (默认 = CPU 核数)
+# ============================================================================
+set -euo pipefail
+
+# --------------------------- 可调参数 --------------------------------------
+# crDroid 15 内核源码 (默认取 crDroid 官方 fork, 分支名 15.0)。
+# 若该分支不存在, 请按优先级改用:
+#   KERNEL_REPO="https://github.com/goopey7/kernel_google_bluecross.git"  KERNEL_BRANCH="<默认分支, 见 repo>"
+#   KERNEL_REPO="https://github.com/LineageOS/android_kernel_google_msm-4.9.git"  KERNEL_BRANCH="lineage-22.2"
+KERNEL_REPO="${KERNEL_REPO:-https://github.com/crdroidandroid/android_kernel_google_msm-4.9.git}"
+KERNEL_BRANCH="${KERNEL_BRANCH:-15.0}"
+KERNEL_DIR="${KERNEL_DIR:-$PWD/kernel_bluecross}"
+OUT="$KERNEL_DIR/out"
+DEFCONFIG="b1c1_defconfig"
+SUKISU_SETUP_URL="https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh"
+SUKISU_BRANCH="builtin"           # 4.9 非 GKI 内核 -> builtin (手动 hook)
+ENABLE_KPM="${ENABLE_KPM:-1}"
+JOBS="${JOBS:-$(nproc)}"
+
+log()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+fail() { printf '\033[1;31m[错误] %s\033[0m\n' "$*" >&2; exit 1; }
+
+# --------------------------- 1. 依赖检查 ------------------------------------
+log "检查构建依赖"
+for c in git make bc flex bison python3 curl gcc-aarch64-linux-gnu; do
+  command -v "$c" >/dev/null 2>&1 || fail "缺少命令: $c (请先 apt install)"
+done
+command -v clang >/dev/null 2>&1 && HAVE_CLANG=1 || HAVE_CLANG=0
+
+# --------------------------- 2. 拉取内核源码 --------------------------------
+clone_kernel() {
+  # 依次尝试: crDroid 官方 -> crDroid 维护者 goopey7 -> LineageOS 同源
+  local entry repo br
+  local -a entries=(
+    "$KERNEL_REPO $KERNEL_BRANCH"
+    "https://github.com/goopey7/kernel_google_bluecross.git"
+    "https://github.com/LineageOS/android_kernel_google_msm-4.9.git lineage-22.2"
+  )
+  for entry in "${entries[@]}"; do
+    read -r repo br <<< "$entry"
+    log "尝试克隆内核源码: $repo ${br:+@$br}"
+    if [ -n "$br" ]; then
+      git clone --depth 1 --branch "$br" "$repo" "$KERNEL_DIR" && return 0
+    else
+      git clone --depth 1 "$repo" "$KERNEL_DIR" && return 0
+    fi
+    rm -rf "$KERNEL_DIR" 2>/dev/null || true
+  done
+  return 1
+}
+
+if [ ! -d "$KERNEL_DIR/.git" ]; then
+  clone_kernel || fail "克隆失败: 三个内核仓库都不可用, 请检查网络/仓库名"
+else
+  log "内核源码已存在, 跳过克隆: $KERNEL_DIR"
+fi
+cd "$KERNEL_DIR"
+
+# 确认 defconfig 存在
+[ -f "arch/arm64/configs/$DEFCONFIG" ] || fail "找不到 defconfig: arch/arm64/configs/$DEFCONFIG"
+
+# --------------------------- 3. 集成 SukiSU-Ultra ---------------------------
+if [ ! -d "drivers/kernelsu" ]; then
+  log "集成 SukiSU-Ultra ($SUKISU_BRANCH 分支)"
+  curl -LSs "$SUKISU_SETUP_URL" | bash -s "$SUKISU_BRANCH" \
+    || fail "SukiSU-Ultra setup.sh 执行失败"
+fi
+[ -d "drivers/kernelsu" ] || fail "drivers/kernelsu 不存在, 集成失败"
+
+# --------------------------- 4. 手动 hook (4.9 非 GKI) ----------------------
+log "应用 SukiSU-Ultra 手动 hook (execve / faccessat / newfstatat / reboot / policy_rwlock)"
+python3 - <<'PYEOF'
+import io, sys
+
+def insert_after(path, sig, marker, block, label):
+    with io.open(path, 'r', encoding='utf-8') as f:
+        s = f.read()
+    # 已打过就跳过
+    if block.strip().splitlines()[0].strip() in s:
+        print(f"  [跳过] {label}: 已存在"); return
+    i = s.find(sig)
+    if i < 0:
+        print(f"  [失败] {label}: 找不到函数签名\n         {sig}\n         文件: {path}"); sys.exit(1)
+    j = s.find(marker, i)
+    if j < 0:
+        print(f"  [失败] {label}: 找不到插入锚点\n         {marker!r}\n         文件: {path}"); sys.exit(1)
+    pos = j + len(marker)
+    s = s[:pos] + block + s[pos:]
+    with io.open(path, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print(f"  [ok] {label}")
+
+T = "\t"
+
+# 4.1 execve (fs/exec.c, do_execveat_common, 3.19+)
+insert_after(
+    "fs/exec.c",
+    "static int do_execveat_common(int fd, struct filename *filename,",
+    "\n\tint retval;",
+    "\n#ifdef CONFIG_KSU\n"
+    "\textern int ksu_handle_execveat(int *, struct filename **, void *, void *, int *);\n"
+    "\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n"
+    "#endif\n",
+    "execve hook (do_execveat_common)")
+
+# 4.2 faccessat (fs/open.c, 4.14 及更早版本)
+insert_after(
+    "fs/open.c",
+    "SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)",
+    "\n\tunsigned int lookup_flags = LOOKUP_FOLLOW;",
+    "\n#ifdef CONFIG_KSU\n"
+    "\textern int ksu_handle_faccessat(int *, const char __user **, int *, int *);\n"
+    "\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n"
+    "#endif\n",
+    "faccessat hook")
+
+# 4.3 newfstatat (fs/stat.c)
+insert_after(
+    "fs/stat.c",
+    "SYSCALL_DEFINE4(newfstatat, int, dfd, const char __user *, filename,",
+    "\n\tint error;",
+    "\n#ifdef CONFIG_KSU\n"
+    "\textern int ksu_handle_stat(int *, const char __user **, int *);\n"
+    "\tksu_handle_stat(&dfd, &filename, &flag);\n"
+    "#endif\n",
+    "newfstatat hook")
+
+# 4.4 reboot (kernel/reboot.c)
+insert_after(
+    "kernel/reboot.c",
+    "SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,",
+    "\n\tint ret = 0;",
+    "\n#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_KPROBES_KSUD)\n"
+    "\textern int ksu_handle_sys_reboot(int, int, unsigned int, void __user **);\n"
+    "\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n"
+    "#endif\n",
+    "reboot hook")
+
+# 4.5 policy_rwlock (security/selinux/ss/services.c, 4.9 建议去掉 static)
+p = "security/selinux/ss/services.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+if "static DEFINE_RWLOCK(policy_rwlock);" in s:
+    s = s.replace("static DEFINE_RWLOCK(policy_rwlock);", "DEFINE_RWLOCK(policy_rwlock);")
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] policy_rwlock (去 static)")
+else:
+    print("  [跳过] policy_rwlock: 未找到或已处理")
+
+print("  [完成] 所有手动 hook 已应用")
+PYEOF
+
+# --------------------------- 5. 写入内核配置 --------------------------------
+log "写入 Kconfig 配置 (CONFIG_KSU=y, KPM, KALLSYMS)"
+CFG_APPEND="arch/arm64/configs/$DEFCONFIG"
+for opt in "CONFIG_KSU=y" "CONFIG_KALLSYMS=y" "CONFIG_KALLSYMS_ALL=y"; do
+  grep -qx "$opt" "$CFG_APPEND" || echo "$opt" >> "$CFG_APPEND"
+done
+if [ "$ENABLE_KPM" = "1" ]; then
+  grep -qx "CONFIG_KPM=y" "$CFG_APPEND" || echo "CONFIG_KPM=y" >> "$CFG_APPEND"
+fi
+
+# --------------------------- 6. 编译内核 ------------------------------------
+log "生成 .config ($DEFCONFIG)"
+make O="$OUT" ARCH=arm64 SUBARCH=arm64 "$DEFCONFIG"
+
+MAKE_BASE="make O=$OUT ARCH=arm64 SUBARCH=arm64 -j$JOBS"
+if [ "${USE_GCC:-0}" = "1" ] || [ "$HAVE_CLANG" = "0" ]; then
+  log "使用 gcc 编译 (CROSS_COMPILE=aarch64-linux-gnu-)"
+  $MAKE_BASE CROSS_COMPILE=aarch64-linux-gnu-
+else
+  log "使用 clang + gcc binutils 编译"
+  $MAKE_BASE CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
+fi
+
+KIMAGE="$OUT/arch/arm64/boot/Image.gz-dtb"
+[ -f "$KIMAGE" ] || fail "未生成 Image.gz-dtb, 编译失败, 请看上方日志"
+
+log "编译完成!"
+printf '内核镜像: %s\n' "$KIMAGE"
+printf '大小: %s\n' "$(du -h "$KIMAGE" | cut -f1)"
+printf '\n下一步(刷入方法见 README):\n'
+printf '  1) AnyKernel3 打包成可刷 zip (推荐, 保留原 boot ramdisk)\n'
+printf '  2) 或用 magiskboot 把 Image.gz-dtb 替换进 crDroid 的 boot.img 后 fastboot 刷入\n'
