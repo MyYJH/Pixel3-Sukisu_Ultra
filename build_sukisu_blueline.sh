@@ -182,6 +182,78 @@ for root, dirs, files in os.walk("drivers/kernelsu"):
             print("  [ok] set_memory.h 守卫: " + fp)
 PYEOF
 
+# 更多 4.9 兼容补丁(扩展/内核杂项):
+python3 - <<'PYEOF'
+import io, os
+
+def patch(path, old, new, label):
+    with io.open(path, 'r', encoding='utf-8') as f:
+        s = f.read()
+    if old in s:
+        s = s.replace(old, new)
+        with io.open(path, 'w', encoding='utf-8') as f:
+            f.write(s)
+        print("  [ok] " + label)
+    else:
+        print("  [跳过] " + label + ": 未找到(可能已处理)")
+
+# 1. super_access.c: 4.9 的 task_struct 没有 security 字段, 移除该动态访问 member
+patch("drivers/kernelsu/extension/kpm/super_access.c",
+      "#ifdef CONFIG_SECURITY\nDEFINE_MEMBER(task_struct, security)\n#endif",
+      "",
+      "super_access.c 移除 task_struct.security member")
+
+# 2. pkg_observer.c: susfs_parse_priority_app_strings 是 SUSFS 函数, 关掉 SUSFS 后需守卫
+patch("drivers/kernelsu/manager/pkg_observer.c",
+      "    // Renew the getpriority uid bitmap filter\n    susfs_parse_priority_app_strings();",
+      "    // Renew the getpriority uid bitmap filter\n#ifdef CONFIG_KSU_SUSFS\n    susfs_parse_priority_app_strings();\n#endif",
+      "pkg_observer.c 守卫 susfs_parse_priority_app_strings")
+
+# 3. rules.c: pol/old_pol 在 <5.10 分支未使用, 标 __maybe_unused
+patch("drivers/kernelsu/selinux/rules.c",
+      "    struct selinux_policy *pol, *old_pol;",
+      "    struct selinux_policy *pol __maybe_unused, *old_pol __maybe_unused;",
+      "rules.c pol/old_pol __maybe_unused")
+
+# 4. symbol_resolver.c: linux/sched/signal.h 是 4.11+ 才有
+patch("drivers/kernelsu/infra/symbol_resolver.c",
+      "#include <linux/sched/signal.h>",
+      "#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)\n#include <linux/sched/signal.h>\n#endif",
+      "symbol_resolver.c 守卫 sched/signal.h")
+
+# 5. kernel_compat.h: 追加 kvcalloc/kvmalloc_array(4.12+/4.20+) 兼容
+p = "drivers/kernelsu/kernel_compat.h"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+COMPAT = (
+    "\n/* 4.9 compat: kvcalloc / kvmalloc_array (introduced in 4.20 / 4.12) */\n"
+    "#ifndef kvcalloc\n"
+    "static inline void *ksu_kvcalloc(size_t n, size_t size, gfp_t flags)\n"
+    "{\n"
+    "    void *p = kvmalloc(n * size, flags);\n"
+    "    if (p)\n"
+    "        memset(p, 0, n * size);\n"
+    "    return p;\n"
+    "}\n"
+    "#define kvcalloc ksu_kvcalloc\n"
+    "#endif\n"
+    "#ifndef kvmalloc_array\n"
+    "static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)\n"
+    "{\n"
+    "    return kvmalloc(n * size, flags);\n"
+    "}\n"
+    "#define kvmalloc_array ksu_kvmalloc_array\n"
+    "#endif\n"
+)
+if "#define kvcalloc" not in s:
+    s = s.rstrip() + "\n" + COMPAT + "\n"
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] kernel_compat.h 补 kvcalloc/kvmalloc_array 兼容")
+else:
+    print("  [跳过] kvcalloc: 已存在")
+PYEOF
+
 # --------------------------- 4. 手动 hook (4.9 非 GKI) ----------------------
 log "应用 SukiSU-Ultra 手动 hook (execve / faccessat / newfstatat / reboot / policy_rwlock)"
 python3 - <<'PYEOF'
