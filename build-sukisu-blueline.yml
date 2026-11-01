@@ -1,0 +1,60 @@
+name: Build blueline kernel + SukiSU-Ultra
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git make bc flex bison libssl-dev \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi clang lld \
+            device-tree-compiler python3 cpio lz4 zip curl libncurses-dev
+
+      - name: Build kernel (clang)
+        env:
+          USE_GCC: "0"
+        run: |
+          set +e
+          bash build_sukisu_blueline.sh > /tmp/build.log 2>&1
+          rc=$?
+          echo "===== BUILD EXIT CODE: $rc ====="
+          echo "===== LAST 160 LINES OF BUILD LOG ====="
+          tail -n 160 /tmp/build.log
+          exit $rc
+
+      - name: Verify kernel image
+        run: |
+          ls -lh kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb
+          file kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb || true
+
+      - name: Package AnyKernel3 flashable zip
+        run: |
+          set -euo pipefail
+          KIMG=kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb
+          test -f "$KIMG"
+          git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
+          cp "$KIMG" ak3/Image.gz-dtb
+          cp anykernel.sh ak3/anykernel.sh
+          (cd ak3 && zip -r9 ../sukisu-ultra-blueline.zip . -x '.git/*' -x '*.git*')
+          ls -lh sukisu-ultra-blueline.zip
+
+      - name: Upload kernel image
+        uses: actions/upload-artifact@v4
+        with:
+          name: Image.gz-dtb
+          path: kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb
+
+      - name: Upload flashable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: sukisu-ultra-blueline
+          path: sukisu-ultra-blueline.zip
