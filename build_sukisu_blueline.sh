@@ -95,6 +95,25 @@ if [ ! -d "drivers/kernelsu" ]; then
 fi
 [ -d "drivers/kernelsu" ] || fail "drivers/kernelsu 不存在, 集成失败"
 
+# builtin 分支的 kernel_includes.h 无条件 include 了 5.10+ 才有的 <linux/static_call.h>,
+# 4.9 内核没有该头文件(static_call 仅 5.10+ 的 selinux_hide 用到, 4.9 被版本守卫跳过)。
+# 这里给这个 include 加上版本守卫。
+python3 - "drivers/kernelsu/kernel_includes.h" <<'PYEOF'
+import io, sys
+p = sys.argv[1]
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+needle = "#include <linux/static_call.h>"
+guard = "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n#include <linux/static_call.h>\n#endif"
+if needle in s and guard not in s:
+    s = s.replace(needle, guard)
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] 已守卫 linux/static_call.h include (4.9 跳过)")
+else:
+    print("  [跳过] static_call.h: 已处理或不存在")
+PYEOF
+
 # --------------------------- 4. 手动 hook (4.9 非 GKI) ----------------------
 log "应用 SukiSU-Ultra 手动 hook (execve / faccessat / newfstatat / reboot / policy_rwlock)"
 python3 - <<'PYEOF'
@@ -195,11 +214,13 @@ fi
 log "生成 .config ($DEFCONFIG)"
 make O="$OUT" ARCH=arm64 SUBARCH=arm64 "$DEFCONFIG"
 
-# 4.9 的 prepare-compiler-check / vdso32 在混合工具链下会出问题, 关闭两项以跳过:
+# 4.9 的 prepare-compiler-check / vdso32 / objdump 在混合工具链下会出问题, 关闭三项:
 #  - CC_STACKPROTECTOR_STRONG: gcc 下误报 -fstack-protector-strong 不支持(保留常规加固)
 #  - COMPAT_VDSO: clang 汇编 32 位 ARM vdso32 会失败; 关掉后 32 位 App 仍可运行, 只是少一个 vDSO 优化
+#  - DEBUG_INFO: clang-14 的 DWARF5 让老 binutils objdump 刷屏报错, 关掉调试信息既省日志又加速编译
 sed -i -e 's/^CONFIG_CC_STACKPROTECTOR_STRONG=y$/# CONFIG_CC_STACKPROTECTOR_STRONG is not set/' \
-       -e 's/^CONFIG_COMPAT_VDSO=y$/# CONFIG_COMPAT_VDSO is not set/' "$OUT/.config"
+       -e 's/^CONFIG_COMPAT_VDSO=y$/# CONFIG_COMPAT_VDSO is not set/' \
+       -e 's/^CONFIG_DEBUG_INFO=y$/# CONFIG_DEBUG_INFO is not set/' "$OUT/.config"
 
 MAKE_BASE="make O=$OUT ARCH=arm64 SUBARCH=arm64 -j$JOBS"
 # 4.9 arm64 开启 CONFIG_COMPAT 时, 必须提供 32 位 ARM 交叉编译器, 否则报
