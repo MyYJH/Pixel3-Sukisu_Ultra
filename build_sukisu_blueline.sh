@@ -195,9 +195,11 @@ fi
 log "生成 .config ($DEFCONFIG)"
 make O="$OUT" ARCH=arm64 SUBARCH=arm64 "$DEFCONFIG"
 
-# 4.9 的 prepare-compiler-check 在 gcc-11 下会误报 "-fstack-protector-strong 不支持",
-# 直接关闭 CC_STACKPROTECTOR_STRONG(保留常规 -fstack-protector 加固)以跳过该检查。
-sed -i 's/^CONFIG_CC_STACKPROTECTOR_STRONG=y$/# CONFIG_CC_STACKPROTECTOR_STRONG is not set/' "$OUT/.config"
+# 4.9 的 prepare-compiler-check / vdso32 在混合工具链下会出问题, 关闭两项以跳过:
+#  - CC_STACKPROTECTOR_STRONG: gcc 下误报 -fstack-protector-strong 不支持(保留常规加固)
+#  - COMPAT_VDSO: clang 汇编 32 位 ARM vdso32 会失败; 关掉后 32 位 App 仍可运行, 只是少一个 vDSO 优化
+sed -i -e 's/^CONFIG_CC_STACKPROTECTOR_STRONG=y$/# CONFIG_CC_STACKPROTECTOR_STRONG is not set/' \
+       -e 's/^CONFIG_COMPAT_VDSO=y$/# CONFIG_COMPAT_VDSO is not set/' "$OUT/.config"
 
 MAKE_BASE="make O=$OUT ARCH=arm64 SUBARCH=arm64 -j$JOBS"
 # 4.9 arm64 开启 CONFIG_COMPAT 时, 必须提供 32 位 ARM 交叉编译器, 否则报
