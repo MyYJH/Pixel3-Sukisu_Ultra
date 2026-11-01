@@ -145,6 +145,43 @@ patch(
     "cpu_spoof.c arm64 分支按 >=5.0 守卫(4.9 禁用 vdso spoof)")
 PYEOF
 
+# KPM 扩展 4.9 兼容:
+#  - kpm.c: access_ok(addr,size) 2 参 -> ksu_access_ok(兼容宏, 4.9 展开为 3 参 access_ok(VERIFY_READ,..))
+#  - linux/set_memory.h 是 4.18+ 才有; 4.9 arm64 用 asm/cacheflush.h 提供 set_memory_*
+python3 - <<'PYEOF'
+import io, os
+
+p = "drivers/kernelsu/extension/kpm/kpm.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+if "access_ok(u64_to_user_ptr(" in s:
+    s = s.replace("access_ok(u64_to_user_ptr(", "ksu_access_ok(u64_to_user_ptr(")
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] kpm.c access_ok -> ksu_access_ok")
+else:
+    print("  [跳过] kpm.c access_ok: 未找到(可能已处理)")
+
+OLD = "#include <linux/set_memory.h>"
+NEW = ("#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)\n"
+       "#include <linux/set_memory.h>\n"
+       "#else\n"
+       "#include <asm/cacheflush.h>\n"
+       "#endif")
+for root, dirs, files in os.walk("drivers/kernelsu"):
+    for fn in files:
+        if not fn.endswith(('.c', '.h')):
+            continue
+        fp = os.path.join(root, fn)
+        with io.open(fp, 'r', encoding='utf-8') as f:
+            s = f.read()
+        if OLD in s and NEW not in s:
+            s = s.replace(OLD, NEW)
+            with io.open(fp, 'w', encoding='utf-8') as f:
+                f.write(s)
+            print("  [ok] set_memory.h 守卫: " + fp)
+PYEOF
+
 # --------------------------- 4. 手动 hook (4.9 非 GKI) ----------------------
 log "应用 SukiSU-Ultra 手动 hook (execve / faccessat / newfstatat / reboot / policy_rwlock)"
 python3 - <<'PYEOF'
