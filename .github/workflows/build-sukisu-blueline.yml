@@ -16,11 +16,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git make bc flex bison libssl-dev \
-            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi python3 cpio lz4 zip curl libncurses-dev
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi clang lld \
+            python3 cpio lz4 zip curl libncurses-dev
 
-      - name: Build kernel (gcc-11)
+      - name: Build kernel (clang)
         env:
-          USE_GCC: "1"
+          USE_GCC: "0"
         run: bash build_sukisu_blueline.sh
 
       - name: Verify kernel image
