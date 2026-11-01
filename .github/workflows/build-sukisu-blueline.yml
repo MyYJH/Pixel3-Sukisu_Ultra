@@ -16,7 +16,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git make bc flex bison libssl-dev \
-            gcc-aarch64-linux-gnu python3 cpio lz4 zip curl libncurses-dev
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi python3 cpio lz4 zip curl libncurses-dev
 
       - name: Build kernel (gcc-11)
         env:
