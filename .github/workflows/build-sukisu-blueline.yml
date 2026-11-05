@@ -37,16 +37,16 @@ jobs:
 
       - name: Verify kernel image
         run: |
-          ls -lh kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb
-          file kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb || true
+          ls -lh kernel_bluecross/out/arch/arm64/boot/Image.lz4-dtb
+          file kernel_bluecross/out/arch/arm64/boot/Image.lz4-dtb || true
 
       - name: Package AnyKernel3 flashable zip
         run: |
           set -euo pipefail
-          KIMG=kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb
+          KIMG=kernel_bluecross/out/arch/arm64/boot/Image.lz4-dtb
           test -f "$KIMG"
           git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
-          cp "$KIMG" ak3/Image.gz-dtb
+          cp "$KIMG" ak3/Image.lz4-dtb
           cp anykernel.sh ak3/anykernel.sh
           (cd ak3 && zip -r9 ../sukisu-ultra-blueline.zip . -x '.git/*' -x '*.git*')
           ls -lh sukisu-ultra-blueline.zip
@@ -54,8 +54,8 @@ jobs:
       - name: Upload kernel image
         uses: actions/upload-artifact@v4
         with:
-          name: Image.gz-dtb
-          path: kernel_bluecross/out/arch/arm64/boot/Image.gz-dtb
+          name: Image.lz4-dtb
+          path: kernel_bluecross/out/arch/arm64/boot/Image.lz4-dtb
 
       - name: Upload flashable zip
         uses: actions/upload-artifact@v4
