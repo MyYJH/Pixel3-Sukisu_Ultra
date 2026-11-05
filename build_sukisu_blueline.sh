@@ -215,11 +215,12 @@ patch("drivers/kernelsu/extension/kpm/super_access.c",
       "",
       "super_access.c 移除 task_struct.security member")
 
-# 2. pkg_observer.c: susfs_parse_priority_app_strings 是 SUSFS 函数, 关掉 SUSFS 后需守卫
+# 2. pkg_observer.c: susfs_parse_priority_app_strings 是 SUSFS 函数, 关掉 SUSFS 后无此函数。
+#    分支更新后可能有多处调用, 用 no-op stub 一劳永逸(而非逐个 #ifdef 守卫)。
 patch("drivers/kernelsu/manager/pkg_observer.c",
-      "    // Renew the getpriority uid bitmap filter\n    susfs_parse_priority_app_strings();",
-      "    // Renew the getpriority uid bitmap filter\n#ifdef CONFIG_KSU_SUSFS\n    susfs_parse_priority_app_strings();\n#endif",
-      "pkg_observer.c 守卫 susfs_parse_priority_app_strings")
+      '#include "pkg_observer_compat.h"',
+      '#include "pkg_observer_compat.h"\n\n#ifndef CONFIG_KSU_SUSFS\nstatic inline void susfs_parse_priority_app_strings(void) {}\n#endif',
+      "pkg_observer.c 加 susfs_parse_priority_app_strings no-op stub")
 
 # 3. rules.c: pol/old_pol 在 <5.10 分支未使用, 标 __maybe_unused
 patch("drivers/kernelsu/selinux/rules.c",
