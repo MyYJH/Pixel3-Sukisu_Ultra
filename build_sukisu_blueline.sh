@@ -45,6 +45,18 @@ for c in git make bc flex bison python3 curl aarch64-linux-gnu-gcc; do
 done
 command -v clang >/dev/null 2>&1 && HAVE_CLANG=1 || HAVE_CLANG=0
 
+# dtc(设备树编译器)是合成 Image.gz-dtb 必需的宿主工具, 缺失则自动安装
+# (GitHub Actions runner 上 sudo 免密; 本机/WSL 需要时请自行输入密码或手动安装)
+if ! command -v dtc >/dev/null 2>&1; then
+  log "宿主工具 dtc 缺失, 尝试自动安装 device-tree-compiler"
+  if sudo -n apt-get install -y device-tree-compiler >/dev/null 2>&1; then
+    command -v dtc >/dev/null 2>&1 || fail "dtc 安装后仍不可用"
+    log "dtc 安装完成"
+  else
+    fail "dtc 缺失且自动安装失败, 请手动执行: sudo apt-get install -y device-tree-compiler"
+  fi
+fi
+
 # --------------------------- 2. 拉取内核源码 --------------------------------
 clone_kernel() {
   # 依次尝试: crDroid 官方 -> crDroid 维护者 goopey7 -> LineageOS 同源
@@ -358,11 +370,15 @@ make O="$OUT" ARCH=arm64 SUBARCH=arm64 "$DEFCONFIG"
 #  - CC_STACKPROTECTOR_STRONG: gcc 下误报 -fstack-protector-strong 不支持(保留常规加固)
 #  - COMPAT_VDSO: clang 汇编 32 位 ARM vdso32 会失败; 关掉后 32 位 App 仍可运行, 只是少一个 vDSO 优化
 #  - DEBUG_INFO: clang-14 的 DWARF5 让老 binutils objdump 刷屏报错, 关掉调试信息既省日志又加速编译
+# 注意: 保留 CONFIG_BUILD_ARM64_DT_OVERLAY=y —— Pixel 3 bootloader 用 dtbo 分区叠加 overlay,
+# 该配置让 DTB 带 -@(__symbols__)。下面把构建目标从 all 改为 Image.lz4-dtb, 跳过 dtbo.img(需要 mkdtimg)。
 sed -i -e 's/^CONFIG_CC_STACKPROTECTOR_STRONG=y$/# CONFIG_CC_STACKPROTECTOR_STRONG is not set/' \
        -e 's/^CONFIG_COMPAT_VDSO=y$/# CONFIG_COMPAT_VDSO is not set/' \
        -e 's/^CONFIG_DEBUG_INFO=y$/# CONFIG_DEBUG_INFO is not set/' "$OUT/.config"
 
-MAKE_BASE="make O=$OUT ARCH=arm64 SUBARCH=arm64 -j$JOBS"
+# b1c1_defconfig 是 CONFIG_KERNEL_LZ4=y, 内核镜像是 Image.lz4-dtb(不是 Image.gz-dtb)。
+# 只构建 Image.lz4-dtb, 跳过 dtbo.img(dtbo 分区刷内核时不动, 无需重建)。
+MAKE_BASE="make O=$OUT ARCH=arm64 SUBARCH=arm64 -j$JOBS Image.lz4-dtb"
 # 4.9 arm64 开启 CONFIG_COMPAT 时, 必须提供 32 位 ARM 交叉编译器, 否则报
 # "CROSS_COMPILE_ARM32 not defined or empty" 直接 Stop。
 CROSS_ARM32="CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
@@ -374,8 +390,8 @@ else
   $MAKE_BASE CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- $CROSS_ARM32
 fi
 
-KIMAGE="$OUT/arch/arm64/boot/Image.gz-dtb"
-[ -f "$KIMAGE" ] || fail "未生成 Image.gz-dtb, 编译失败, 请看上方日志"
+KIMAGE="$OUT/arch/arm64/boot/Image.lz4-dtb"
+[ -f "$KIMAGE" ] || fail "未生成 Image.lz4-dtb, 编译失败, 请看上方日志"
 
 log "编译完成!"
 printf '内核镜像: %s\n' "$KIMAGE"
