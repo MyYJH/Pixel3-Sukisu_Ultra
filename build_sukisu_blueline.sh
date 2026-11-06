@@ -267,6 +267,27 @@ else:
     print("  [跳过] kvcalloc: 已存在")
 PYEOF
 
+# 禁用 SukiSU 的"音量键安全模式检测"(vol_detector):
+# 部分设备开机时输入子系统会上报幽灵 KEY_VOLUMEUP/DOWN 事件, 超过阈值就误触发 safe mode 而禁用 root。
+# 这里在 vol_detector_init() 里直接 return 0, 不再注册 input handler, 一劳永逸。
+python3 - <<'PYEOF'
+import io
+
+p = "drivers/kernelsu/runtime/ksud.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+
+old_line = "    ret = input_register_handler(&vol_detector_handler);"
+marker = "safe mode detection disabled"
+if old_line in s and marker not in s:
+    s = s.replace(old_line, "    return 0; /* safe mode detection disabled */\n" + old_line)
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] ksud.c 禁用 vol_detector (safe mode 检测)")
+else:
+    print("  [跳过] ksud.c vol_detector: 已处理或未找到")
+PYEOF
+
 # --------------------------- 4. 手动 hook (4.9 非 GKI) ----------------------
 log "应用 SukiSU-Ultra 手动 hook (execve / faccessat / newfstatat / reboot / policy_rwlock)"
 python3 - <<'PYEOF'
