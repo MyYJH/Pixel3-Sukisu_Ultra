@@ -288,6 +288,25 @@ else:
     print("  [跳过] ksud.c vol_detector: 已处理或未找到")
 PYEOF
 
+# 把 KSU 版本号强制 pin 到 41140, 匹配管理器 v4.3.0。
+# 原 Makefile 用 GitHub API 拉 commit 数算版本号, API 失败会退化成 13000, 导致管理器判"不支持"。
+python3 - <<'PYEOF'
+import io, re
+
+p = "drivers/kernelsu/Makefile"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+
+s2 = re.sub(r'KSU_VERSION\s*:=.*', 'KSU_VERSION := 41140', s)
+s2 = re.sub(r'VERSION_TAG\s*:=.*', 'VERSION_TAG := 4.3.0', s2)
+if s2 != s:
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s2)
+    print("  [ok] Makefile 强制 KSU_VERSION=41140 / VERSION_TAG=4.3.0")
+else:
+    print("  [跳过] KSU_VERSION: 未找到赋值行")
+PYEOF
+
 # --------------------------- 4. 手动 hook (4.9 非 GKI) ----------------------
 log "应用 SukiSU-Ultra 手动 hook (execve / faccessat / newfstatat / reboot / policy_rwlock)"
 python3 - <<'PYEOF'
