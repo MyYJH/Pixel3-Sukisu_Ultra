@@ -537,6 +537,47 @@ else:
         print("  [ok] allowlist fscrypt 修复 (prepare_creds)")
 PYEOF
 
+# 4.8 修复管理器检测: 补 prctl 探测入口
+# 管理器用 reboot(0xDEADBEEF,0xCAFEBABE,0,&fd) 检测内核, 但 app 的 seccomp 会拦 reboot,
+# 导致主界面"不支持"(root 本身正常, 因为 root 走 sucompat 不走 reboot)。
+# 管理器源码还有 legacy 检测: prctl(0xDEADBEEF, 2, &version), 而 prctl 不会被 seccomp 拦。
+# 补上这个 prctl 入口, 检测就能稳定成功。
+python3 - <<'PYEOF'
+import io
+
+p = "kernel/sys.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+
+if "option == 0xDEADBEEF" in s:
+    print("  [跳过] prctl hook: 已存在")
+else:
+    sig = "SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,"
+    marker = "\n\terror = 0;"
+    block = ("\n#ifdef CONFIG_KSU\n"
+             "\t/* Legacy KernelSU detection: prctl(0xDEADBEEF, 2, &version) */\n"
+             "\tif (option == 0xDEADBEEF && arg2 == 2) {\n"
+             "\t\tint version = 41140;\n"
+             "\t\tif (copy_to_user((void __user *)arg3, &version, sizeof(version)))\n"
+             "\t\t\treturn -EFAULT;\n"
+             "\t\treturn 0;\n"
+             "\t}\n"
+             "#endif\n")
+    i = s.find(sig)
+    if i < 0:
+        print("  [失败] prctl hook: 找不到 prctl 函数签名")
+    else:
+        j = s.find(marker, i)
+        if j < 0:
+            print("  [失败] prctl hook: 找不到插入锚点")
+        else:
+            pos = j + len(marker)
+            s = s[:pos] + block + s[pos:]
+            with io.open(p, 'w', encoding='utf-8') as f:
+                f.write(s)
+            print("  [ok] prctl hook (KSU 检测)")
+PYEOF
+
 # --------------------------- 5. 写入内核配置 --------------------------------
 log "写入 Kconfig 配置 (CONFIG_KSU=y, KPM, 关闭 SUSFS)"
 CFG_APPEND="arch/arm64/configs/$DEFCONFIG"
