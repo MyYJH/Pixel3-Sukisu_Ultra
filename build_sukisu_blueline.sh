@@ -416,14 +416,16 @@ def insert_hook(path, sig, marker, block, check, label):
 
 insert_hook(
     "fs/read_write.c",
-    "SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)",
-    "\n\tssize_t ret = -EBADF;",
+    "ssize_t vfs_read(struct file *file, char __user *buf, size_t count, loff_t *pos)",
+    "\n\tssize_t ret;",
     "\n#ifdef CONFIG_KSU\n"
-    "\textern int ksu_handle_sys_read(unsigned int, char __user **, size_t *);\n"
-    "\tksu_handle_sys_read(fd, &buf, &count);\n"
+    "\textern bool ksu_vfs_read_hook __read_mostly;\n"
+    "\textern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\n"
+    "\tif (unlikely(ksu_vfs_read_hook))\n"
+    "\t\tksu_handle_vfs_read(&file, &buf, &count, &pos);\n"
     "#endif\n",
-    "ksu_handle_sys_read",
-    "read hook (init.rc 注入)")
+    "ksu_handle_vfs_read",
+    "read hook (vfs_read, init.rc 注入)")
 
 insert_hook(
     "fs/stat.c",
@@ -435,6 +437,65 @@ insert_hook(
     "#endif\n",
     "ksu_handle_vfs_fstat",
     "fstat hook (init.rc 注入)")
+
+# 4.6b setresuid hook -> ksu_handle_umount (umount 模块功能)
+insert_hook(
+    "kernel/sys.c",
+    "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)",
+    "\n{",
+    "\n#ifdef CONFIG_KSU\n"
+    "\textern int ksu_handle_umount(uid_t old_uid, uid_t new_uid);\n"
+    "\tif (ruid != (uid_t) -1)\n"
+    "\t\tksu_handle_umount(0, ruid);\n"
+    "#endif\n",
+    "ksu_handle_umount",
+    "setresuid hook (umount)")
+
+# 4.6c path_umount backport (5.9+ 才有; 4.9 若内核未 backport 则补上, 已有则跳过)
+PATH_UMOUNT = """static int ksu_can_umount(const struct path *path, int flags)
+{
+\tstruct mount *mnt = real_mount(path->mnt);
+
+\tif (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE))
+\t\treturn -EINVAL;
+\tif (!may_mount())
+\t\treturn -EPERM;
+\tif (path->dentry != path->mnt->mnt_root)
+\t\treturn -EINVAL;
+\tif (!check_mnt(mnt))
+\t\treturn -EINVAL;
+\tif (mnt->mnt.mnt_flags & MNT_LOCKED)
+\t\treturn -EINVAL;
+\tif (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))
+\t\treturn -EPERM;
+\treturn 0;
+}
+
+int path_umount(struct path *path, int flags)
+{
+\tstruct mount *mnt = real_mount(path->mnt);
+\tint ret;
+
+\tret = ksu_can_umount(path, flags);
+\tif (!ret)
+\t\tret = do_umount(mnt, flags);
+
+\tdput(path->dentry);
+\tmntput_no_expire(mnt);
+\treturn ret;
+}
+"""
+
+p = "fs/namespace.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+if "int path_umount(" in s:
+    print("  [跳过] path_umount: 内核已自带 (无需 backport)")
+else:
+    s += "\n" + PATH_UMOUNT + "\n"
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] path_umount backport (4.9 缺失, 已补)")
 PYEOF
 
 # --------------------------- 5. 写入内核配置 --------------------------------
