@@ -391,6 +391,52 @@ else:
 print("  [完成] 所有手动 hook 已应用")
 PYEOF
 
+# 4.6 init.rc 注入 hook (builtin 分支缺失, 导致 init 不会拉起 ksud -> root/模块全部失效)
+#  - read hook:  ksys_read  -> ksu_handle_sys_read (检测 init 读 init.rc, 装 read proxy 追加 SukiSU rc)
+#  - fstat hook: vfs_fstat  -> ksu_handle_vfs_fstat (让 init 看到追加后的 init.rc 大小)
+python3 - <<'PYEOF'
+import io
+
+def insert_hook(path, sig, marker, block, check, label):
+    with io.open(path, 'r', encoding='utf-8') as f:
+        s = f.read()
+    if check in s:
+        print("  [跳过] " + label + ": 已存在"); return
+    i = s.find(sig)
+    if i < 0:
+        print("  [失败] " + label + ": 找不到函数签名: " + sig); return
+    j = s.find(marker, i)
+    if j < 0:
+        print("  [失败] " + label + ": 找不到锚点: " + repr(marker)); return
+    pos = j + len(marker)
+    s = s[:pos] + block + s[pos:]
+    with io.open(path, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] " + label)
+
+insert_hook(
+    "fs/read_write.c",
+    "SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)",
+    "\n\tssize_t ret = -EBADF;",
+    "\n#ifdef CONFIG_KSU\n"
+    "\textern int ksu_handle_sys_read(unsigned int, char __user **, size_t *);\n"
+    "\tksu_handle_sys_read(fd, &buf, &count);\n"
+    "#endif\n",
+    "ksu_handle_sys_read",
+    "read hook (init.rc 注入)")
+
+insert_hook(
+    "fs/stat.c",
+    "int vfs_fstat(int fd, struct kstat *stat)",
+    "\n\t\terror = vfs_getattr(&f.file->f_path, stat);",
+    "\n#ifdef CONFIG_KSU\n"
+    "\t\textern void ksu_handle_vfs_fstat(int, loff_t *);\n"
+    "\t\tksu_handle_vfs_fstat(fd, &stat->size);\n"
+    "#endif\n",
+    "ksu_handle_vfs_fstat",
+    "fstat hook (init.rc 注入)")
+PYEOF
+
 # --------------------------- 5. 写入内核配置 --------------------------------
 log "写入 Kconfig 配置 (CONFIG_KSU=y, KPM, 关闭 SUSFS)"
 CFG_APPEND="arch/arm64/configs/$DEFCONFIG"
