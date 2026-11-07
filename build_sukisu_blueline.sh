@@ -500,6 +500,43 @@ else:
     print("  [ok] path_umount backport (4.9 缺失, 已补)")
 PYEOF
 
+# 4.7 修复 allowlist 持久化: -ENOKEY (fscrypt 密钥缺失)
+# do_persistent_allow_list 用静态 ksu_cred (device_initcall 时的旧 cred, 缺 fscrypt key),
+# 写加密 /data 失败 -> Root 授权列表每次重启丢失。改用 prepare_creds() (当前会话 keyring 有 key)。
+python3 - <<'PYEOF'
+import io
+
+p = "drivers/kernelsu/policy/allowlist.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+
+old = ("    const struct cred *saved = override_creds(ksu_cred);\n"
+       "    struct file *fp = filp_open(KERNEL_SU_ALLOWLIST, O_WRONLY | O_CREAT | O_TRUNC, 0644);")
+new = ("    struct cred *cred = prepare_creds();\n"
+       "    if (!cred) {\n"
+       "        pr_err(\"save_allow_list prepare_creds failed\\n\");\n"
+       "        kfree(_cb);\n"
+       "        return;\n"
+       "    }\n"
+       "\n"
+       "    const struct cred *saved = override_creds(cred);\n"
+       "    struct file *fp = filp_open(KERNEL_SU_ALLOWLIST, O_WRONLY | O_CREAT | O_TRUNC, 0644);")
+
+if old not in s:
+    print("  [失败] allowlist: 找不到 override_creds(ksu_cred) 锚点")
+else:
+    s = s.replace(old, new)
+    old2 = "out:\n    revert_creds(saved);\n    kfree(_cb);"
+    new2 = "out:\n    revert_creds(saved);\n    put_cred(cred);\n    kfree(_cb);"
+    if old2 not in s:
+        print("  [失败] allowlist: 找不到 revert_creds 锚点")
+    else:
+        s = s.replace(old2, new2)
+        with io.open(p, 'w', encoding='utf-8') as f:
+            f.write(s)
+        print("  [ok] allowlist fscrypt 修复 (prepare_creds)")
+PYEOF
+
 # --------------------------- 5. 写入内核配置 --------------------------------
 log "写入 Kconfig 配置 (CONFIG_KSU=y, KPM, 关闭 SUSFS)"
 CFG_APPEND="arch/arm64/configs/$DEFCONFIG"
