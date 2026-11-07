@@ -432,8 +432,10 @@ insert_hook(
     "int vfs_fstat(unsigned int fd, struct kstat *stat)",
     "\n\t\terror = vfs_getattr(&f.file->f_path, stat);",
     "\n#ifdef CONFIG_KSU\n"
-    "\t\textern void ksu_handle_vfs_fstat(int, loff_t *);\n"
-    "\t\tksu_handle_vfs_fstat(fd, &stat->size);\n"
+    "\t\t{\n"
+    "\t\t\textern void ksu_handle_vfs_fstat(int, loff_t *);\n"
+    "\t\t\tksu_handle_vfs_fstat(fd, &stat->size);\n"
+    "\t\t}\n"
     "#endif\n",
     "ksu_handle_vfs_fstat",
     "fstat hook (init.rc 注入)")
@@ -442,7 +444,7 @@ insert_hook(
 insert_hook(
     "kernel/sys.c",
     "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)",
-    "\n\tbool ruid_new, euid_new, suid_new;",
+    "\n\tkuid_t kruid, keuid, ksuid;",
     "\n#ifdef CONFIG_KSU\n"
     "\textern int ksu_handle_umount(uid_t old_uid, uid_t new_uid);\n"
     "\tif (ruid != (uid_t) -1)\n"
