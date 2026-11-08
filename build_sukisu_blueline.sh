@@ -288,6 +288,29 @@ else:
     print("  [跳过] ksud.c vol_detector: 已处理或未找到")
 PYEOF
 
+# 开机时"加冕"管理器 (track_throne)：
+# on_boot_completed() 原来调 track_throne(true) 只清理白名单(prune_only)，会跳过
+# crown_manager → ksu_set_manager_appid，导致开机后 ksu_manager_appid 一直是 -1，
+# 管理器不被识别 → "获取 Root 失败"；只有重装 APK 触发 packages.list 变化才重新加冕。
+# 这里改成 track_throne(false)，让 boot-completed 就完整检测并加冕管理器。
+python3 - <<'PYEOF'
+import io
+
+p = "drivers/kernelsu/runtime/ksud.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+
+old = "track_throne(true);"
+new = "track_throne(false);"
+if old in s:
+    s = s.replace(old, new)
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] ksud.c track_throne(true) -> track_throne(false) (开机加冕管理器)")
+else:
+    print("  [跳过] ksud.c track_throne: 未找到 track_throne(true)")
+PYEOF
+
 # 把 KSU 版本号强制 pin 到 41140, 匹配管理器 v4.3.0。
 # 原 Makefile 用 GitHub API 拉 commit 数算版本号, API 失败会退化成 13000, 导致管理器判"不支持"。
 python3 - <<'PYEOF'
@@ -595,36 +618,6 @@ if '"Manual Hook"' in s:
     print("  [ok] hook type: Manual Hook -> Tracepoint Syscall Redirect")
 else:
     print("  [跳过] hook type: 未找到 Manual Hook")
-PYEOF
-
-# 4.10 强制 GET_INFO 返回 uapi_version=6
-# 管理器要求内核 UAPI >= 6 (它自己的版本是 41140-6), 内核报 0 就会判
-# "需要更新内核" + "获取 Root 失败"。这里把 do_get_info 的 uapi_version 钉死为 6。
-python3 - <<'PYEOF'
-import io
-
-p = "drivers/kernelsu/supercall/dispatch.c"
-with io.open(p, 'r', encoding='utf-8') as f:
-    s = f.read()
-
-old = "struct ksu_get_info_cmd cmd = { .version = KERNEL_SU_VERSION, .flags = 0 };"
-new = "struct ksu_get_info_cmd cmd = { .version = KERNEL_SU_VERSION, .flags = 0, .uapi_version = 6 };"
-
-if old in s:
-    s = s.replace(old, new)
-    s = s.replace("cmd.uapi_version = KERNEL_SU_UAPI_VERSION;", "cmd.uapi_version = 6;")
-    with io.open(p, 'w', encoding='utf-8') as f:
-        f.write(s)
-    print("  [ok] uapi_version 强制为 6")
-else:
-    # 分支已有 .uapi_version 初始化, 只把宏换成字面 6
-    if "cmd.uapi_version = KERNEL_SU_UAPI_VERSION;" in s:
-        s = s.replace("cmd.uapi_version = KERNEL_SU_UAPI_VERSION;", "cmd.uapi_version = 6;")
-        with io.open(p, 'w', encoding='utf-8') as f:
-            f.write(s)
-        print("  [ok] uapi_version 强制为 6 (仅替换宏)")
-    else:
-        print("  [跳过] uapi_version: 未找到初始化行")
 PYEOF
 
 # --------------------------- 5. 写入内核配置 --------------------------------
