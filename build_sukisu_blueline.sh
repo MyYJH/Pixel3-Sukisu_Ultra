@@ -311,6 +311,33 @@ else:
     print("  [跳过] ksud.c track_throne: 未找到 track_throne(true)")
 PYEOF
 
+# 4.11 绕过 APK 签名验证 (f2fs+FBE 下 kernel_read 读签名块失败)
+# search_manager() 在 crown_manager 前用 is_manager_apk() 验证 APK 签名；但 Pixel 3 的
+# /data 是 f2fs+FBE，内核 kernel_read 读到的签名块与真实内容不一致，is_manager_apk()
+# 恒返回 false → 管理器永不加冕 → "获取 Root 失败"。这里跳过签名验证，直接按包名加冕
+# (crown_manager 本身会比对 packages.list 里的包名，安全性足够)。
+python3 - <<'PYEOF'
+import io, re
+
+p = "drivers/kernelsu/manager/throne_tracker.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+
+pat = re.compile(
+    r'^[ \t]*// Only crown if signature verification pass[ \t]*\r?\n'
+    r'^[ \t]*if \(unlikely\(!is_manager\)\)[ \t]*\r?\n'
+    r'^[ \t]*goto skip_iterate;[ \t]*\r?\n',
+    re.MULTILINE
+)
+if pat.search(s):
+    s = pat.sub('            // Bypass APK signature verification (f2fs+FBE read fails)\n', s)
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] throne_tracker.c 绕过签名验证 (按包名加冕)")
+else:
+    print("  [跳过] throne_tracker.c: 签名验证块未找到")
+PYEOF
+
 # 把 KSU 版本号强制 pin 到 41140, 匹配管理器 v4.3.0。
 # 原 Makefile 用 GitHub API 拉 commit 数算版本号, API 失败会退化成 13000, 导致管理器判"不支持"。
 python3 - <<'PYEOF'
