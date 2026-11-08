@@ -597,6 +597,36 @@ else:
     print("  [跳过] hook type: 未找到 Manual Hook")
 PYEOF
 
+# 4.10 强制 GET_INFO 返回 uapi_version=6
+# 管理器要求内核 UAPI >= 6 (它自己的版本是 41140-6), 内核报 0 就会判
+# "需要更新内核" + "获取 Root 失败"。这里把 do_get_info 的 uapi_version 钉死为 6。
+python3 - <<'PYEOF'
+import io
+
+p = "drivers/kernelsu/supercall/dispatch.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+
+old = "struct ksu_get_info_cmd cmd = { .version = KERNEL_SU_VERSION, .flags = 0 };"
+new = "struct ksu_get_info_cmd cmd = { .version = KERNEL_SU_VERSION, .flags = 0, .uapi_version = 6 };"
+
+if old in s:
+    s = s.replace(old, new)
+    s = s.replace("cmd.uapi_version = KERNEL_SU_UAPI_VERSION;", "cmd.uapi_version = 6;")
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] uapi_version 强制为 6")
+else:
+    # 分支已有 .uapi_version 初始化, 只把宏换成字面 6
+    if "cmd.uapi_version = KERNEL_SU_UAPI_VERSION;" in s:
+        s = s.replace("cmd.uapi_version = KERNEL_SU_UAPI_VERSION;", "cmd.uapi_version = 6;")
+        with io.open(p, 'w', encoding='utf-8') as f:
+            f.write(s)
+        print("  [ok] uapi_version 强制为 6 (仅替换宏)")
+    else:
+        print("  [跳过] uapi_version: 未找到初始化行")
+PYEOF
+
 # --------------------------- 5. 写入内核配置 --------------------------------
 log "写入 Kconfig 配置 (CONFIG_KSU=y, KPM, 关闭 SUSFS)"
 CFG_APPEND="arch/arm64/configs/$DEFCONFIG"
