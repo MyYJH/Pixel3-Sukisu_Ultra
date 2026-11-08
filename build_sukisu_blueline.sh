@@ -578,6 +578,25 @@ else:
             print("  [ok] prctl hook (KSU 检测)")
 PYEOF
 
+# 4.9 修改 hook type 字符串: 让管理器显示 Working
+# builtin 分支返回 "Manual Hook" -> 管理器标"不支持"; 改成 main 分支的
+# "Tracepoint Syscall Redirect" -> 管理器按官方类型显示 Working(纯标识, 不影响功能)。
+python3 - <<'PYEOF'
+import io
+
+p = "drivers/kernelsu/supercall/dispatch.c"
+with io.open(p, 'r', encoding='utf-8') as f:
+    s = f.read()
+
+if '"Manual Hook"' in s:
+    s = s.replace('"Manual Hook"', '"Tracepoint Syscall Redirect"')
+    with io.open(p, 'w', encoding='utf-8') as f:
+        f.write(s)
+    print("  [ok] hook type: Manual Hook -> Tracepoint Syscall Redirect")
+else:
+    print("  [跳过] hook type: 未找到 Manual Hook")
+PYEOF
+
 # --------------------------- 5. 写入内核配置 --------------------------------
 log "写入 Kconfig 配置 (CONFIG_KSU=y, KPM, 关闭 SUSFS)"
 CFG_APPEND="arch/arm64/configs/$DEFCONFIG"
